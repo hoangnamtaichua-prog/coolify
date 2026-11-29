@@ -337,6 +337,28 @@ class Application extends BaseModel
 
     protected static function booted()
     {
+        static::saving(function ($application) {
+            $user = auth()->user();
+            if ($user) {
+                $team = session('currentTeam');
+                if ($team) {
+                    $membership = $user->teams()->where('team_id', $team->id)->first()?->pivot;
+                    if ($membership && $membership->role !== 'owner' && $membership->role !== 'admin') {
+                        if ($application->isDirty('custom_docker_run_options')) {
+                            $options = $application->custom_docker_run_options;
+                            if (str_contains($options, '/var/run/docker.sock')) {
+                                $application->custom_docker_run_options = str_replace('/var/run/docker.sock', '', $options);
+                            }
+                        }
+                        if ($application->isDirty('docker_compose_raw')) {
+                            if (str_contains($application->docker_compose_raw, '/var/run/docker.sock')) {
+                                throw new \Exception('Mounting the Docker socket is not allowed for project-specific members.');
+                            }
+                        }
+                    }
+                }
+            }
+        });
         static::creating(function ($application) {
             $application->manual_webhook_secret_github ??= Str::random(40);
             $application->manual_webhook_secret_gitlab ??= Str::random(40);

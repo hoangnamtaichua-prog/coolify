@@ -63,6 +63,48 @@ class Project extends BaseModel
 
     protected static function booted()
     {
+        static::addGlobalScope('visibleByCurrentUser', function ($builder) {
+            $user = auth()->user();
+            if (!$user || !session('currentTeam')) return;
+            
+            $team = session('currentTeam');
+            $membership = $user->teams()->where('team_id', $team->id)->first()?->pivot;
+            if (!$membership) return;
+            
+            if ($membership->role === 'owner' || $membership->role === 'admin') {
+                $builder->where('team_id', $team->id);
+                return;
+            }
+            
+            $access = data_get($membership, 'access');
+            if (is_string($access)) {
+                $access = json_decode($access, true);
+            }
+            $projects = data_get($access, 'projects');
+            if (!is_null($projects)) {
+                $builder->whereIn('uuid', $projects);
+            }
+        });
+        static::created(function ($project) {
+            $user = auth()->user();
+            if ($user) {
+                $team = session('currentTeam');
+                if ($team) {
+                    $membership = $user->teams()->where('team_id', $team->id)->first()?->pivot;
+                    if ($membership && $membership->role !== 'owner' && $membership->role !== 'admin') {
+                        $access = data_get($membership, 'access');
+                        if (is_string($access)) {
+                            $access = json_decode($access, true);
+                        }
+                        $projects = data_get($access, 'projects', []);
+                        $projects[] = $project->uuid;
+                        $access['projects'] = array_unique($projects);
+                        
+                        $user->teams()->updateExistingPivot($team->id, ['access' => json_encode($access)]);
+                    }
+                }
+            }
+        });
         static::created(function ($project) {
             ProjectSetting::create([
                 'project_id' => $project->id,

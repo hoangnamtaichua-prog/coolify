@@ -2,77 +2,54 @@
 
 namespace App\Policies;
 
-use App\Enums\AccessLevel;
 use App\Models\Project;
 use App\Models\User;
-use App\Services\Access\AccessResolver;
+use Illuminate\Auth\Access\HandlesAuthorization;
 
 class ProjectPolicy
 {
-    /**
-     * Determine whether the user can view any models.
-     */
-    public function viewAny(User $user): bool
+    use HandlesAuthorization;
+
+    public function viewAny(User $user)
     {
         return true;
     }
 
-    /**
-     * Determine whether the user can view the model.
-     */
-    public function view(User $user, Project $project): bool
+    public function view(User $user, Project $project)
     {
-        return app(AccessResolver::class)->canOpen($user, $project);
+        return $user->hasProjectAccess($project);
     }
 
-    /**
-     * Determine whether the user can read the shared variables of the project.
-     * Opening a project for navigation is not enough; this needs read access on the project.
-     */
-    public function viewSharedVariables(User $user, Project $project): bool
+    public function create(User $user)
     {
-        return $user->canAccess(AccessLevel::Read, $project);
+        $team = session('currentTeam') ?? $user->currentTeam();
+        if (!$team) return false;
+        $membership = $user->teams()->where('team_id', $team->id)->first()?->pivot;
+        if (!$membership) return false;
+        if ($membership->role === 'owner' || $membership->role === 'admin') {
+            return true;
+        }
+        $access = data_get($membership, 'access');
+        if (is_string($access)) {
+            $access = json_decode($access, true);
+        }
+        return (bool) data_get($access, 'can_create_projects', false);
     }
 
-    /**
-     * Determine whether the user can create projects in the current team.
-     */
-    public function create(User $user): bool
+    public function update(User $user, Project $project)
     {
-        $teamId = $user->currentTeam()?->id;
-
-        return $teamId !== null && app(AccessResolver::class)->allowsTeamWide($user, AccessLevel::Write, $teamId);
+        return $user->hasProjectAccess($project);
     }
 
-    /**
-     * Determine whether the user can update the model.
-     */
-    public function update(User $user, Project $project): bool
+    public function delete(User $user, Project $project)
     {
-        return $user->canAccess(AccessLevel::Write, $project);
-    }
-
-    /**
-     * Determine whether the user can delete the model.
-     */
-    public function delete(User $user, Project $project): bool
-    {
-        return $user->canAccess(AccessLevel::Delete, $project);
-    }
-
-    /**
-     * Determine whether the user can restore the model.
-     */
-    public function restore(User $user, Project $project): bool
-    {
-        return false;
-    }
-
-    /**
-     * Determine whether the user can permanently delete the model.
-     */
-    public function forceDelete(User $user, Project $project): bool
-    {
+        $team = session('currentTeam') ?? $user->currentTeam();
+        if (!$team) return false;
+        $membership = $user->teams()->where('team_id', $team->id)->first()?->pivot;
+        if (!$membership) return false;
+        if ($membership->role === 'owner' || $membership->role === 'admin') {
+            return true;
+        }
         return false;
     }
 }
